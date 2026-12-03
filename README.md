@@ -318,4 +318,5 @@ To demonstrate real-time telemetry streaming **without physical sensors**:
   Spark Watch &copy; 2026. All rights reserved.
 </p>
 #   S p a r k W a t c h  
+ #   S p a r k W a t c h  
  
