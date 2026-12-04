@@ -12,6 +12,7 @@ import Alert from "../models/Alert.js";
 import SavingTarget from "../models/SavingTarget.js";
 import EcoChallenge from "../models/EcoChallenge.js";
 import TariffConfig from "../models/TariffConfig.js";
+import Notification from "../models/Notification.js";
 
 dotenv.config();
 
@@ -41,6 +42,7 @@ const seedDatabase = async () => {
       SavingTarget.deleteMany({}),
       EcoChallenge.deleteMany({}),
       TariffConfig.deleteMany({}),
+      Notification.deleteMany({}),
     ]);
     console.log("✅ Existing data cleared.");
 
@@ -130,7 +132,19 @@ const seedDatabase = async () => {
         role: "Facility Manager",
         department: "Estate & Electrical Maintenance Division",
         assignedBuilding: kalamHostel._id,
+        assignedBuildings: [kalamHostel._id, aryabhataAcademic._id],
         phone: "+91 9876543211",
+        status: "Active",
+      },
+      {
+        name: "Suresh Nair",
+        email: "suresh.manager@sparkwatch.io",
+        password: hashedPassword,
+        role: "Facility Manager",
+        department: "Hostel Utilities & Water Management",
+        assignedBuilding: chawlaHostel._id,
+        assignedBuildings: [chawlaHostel._id, vivekanandaHostel._id],
+        phone: "+91 9876543214",
         status: "Active",
       },
       {
@@ -140,6 +154,7 @@ const seedDatabase = async () => {
         role: "Resident",
         department: "Computer Science Dept (Kalam Hostel Room 204)",
         assignedBuilding: kalamHostel._id,
+        assignedBuildings: [kalamHostel._id],
         phone: "+91 9876543212",
         status: "Active",
       },
@@ -150,13 +165,28 @@ const seedDatabase = async () => {
         role: "Resident",
         department: "Biotechnology Dept (Chawla Hostel Room 112)",
         assignedBuilding: chawlaHostel._id,
+        assignedBuildings: [chawlaHostel._id],
         phone: "+91 9876543213",
+        status: "Active",
+      },
+      {
+        name: "Rohan Sharma",
+        email: "rohan.resident@sparkwatch.io",
+        password: hashedPassword,
+        role: "Resident",
+        department: "Mechanical Engineering (Vivekananda Hostel Room 105)",
+        assignedBuilding: vivekanandaHostel._id,
+        assignedBuildings: [vivekanandaHostel._id],
+        phone: "+91 9876543215",
         status: "Active",
       },
     ];
 
-    await User.insertMany(usersData);
-    console.log("✅ Users created (Passwords: password123).");
+    const createdUsers = await User.insertMany(usersData);
+    const adminUser = createdUsers[0];
+    const managerUser = createdUsers[1];
+    const residentUser = createdUsers[3];
+    console.log(`✅ Created ${createdUsers.length} users (Password: password123).`);
 
     // 5. CREATE FLOORS & ROOMS FOR HOSTELS
     console.log("Creating Floors & Rooms for Hostels...");
@@ -168,6 +198,7 @@ const seedDatabase = async () => {
           floorNumber: f,
           floorName: `Floor ${f} - ${bld.name.split(" ")[0]} Wing`,
           description: `Residential & Lab Wing Level ${f}`,
+          totalRooms: 2,
         });
         createdFloors.push(floor);
 
@@ -427,6 +458,7 @@ const seedDatabase = async () => {
         estimatedFinancialSaving: "₹1,85,000",
         status: "On Track",
         building: kalamHostel._id,
+        createdBy: adminUser._id,
       },
       {
         title: "Campus Overhead Water Leakage Zero-Loss Challenge",
@@ -437,6 +469,7 @@ const seedDatabase = async () => {
         estimatedFinancialSaving: "₹72,000",
         status: "Completed",
         building: chawlaHostel._id,
+        createdBy: adminUser._id,
       },
       {
         title: "Academic Complex Off-Peak HVAC Curtailment",
@@ -447,6 +480,7 @@ const seedDatabase = async () => {
         estimatedFinancialSaving: "₹2,40,000",
         status: "Needs Push",
         building: aryabhataAcademic._id,
+        createdBy: adminUser._id,
       },
     ];
 
@@ -474,6 +508,43 @@ const seedDatabase = async () => {
 
     await EcoChallenge.create(challengeData);
     console.log("✅ Seeded Eco-Challenge tournament.");
+
+    // 10. CREATE NOTIFICATIONS FOR USERS
+    await Notification.insertMany([
+      {
+        recipient: adminUser._id,
+        title: "Night-Time Power Spike Detected",
+        message: "EM-KCGH-102 (Chawla Hostel) exceeded its 350 kWh threshold with 520 kWh usage.",
+        type: "Alert",
+        relatedEntity: { entityType: "Building", entityId: chawlaHostel._id },
+        isRead: false,
+      },
+      {
+        recipient: adminUser._id,
+        title: "Campus Water Zero-Loss Milestone Reached",
+        message: "Kalpana Chawla Girls Hostel achieved 18.2% water saving toward its 20% target.",
+        type: "TargetMilestone",
+        relatedEntity: { entityType: "Building", entityId: chawlaHostel._id },
+        isRead: false,
+      },
+      {
+        recipient: managerUser._id,
+        title: "Kalam Hostel Energy Target Update",
+        message: "Inter-Hostel Q4 Energy Conservation is On Track at 12.4% reduction.",
+        type: "TargetMilestone",
+        relatedEntity: { entityType: "Building", entityId: kalamHostel._id },
+        isRead: false,
+      },
+      {
+        recipient: residentUser._id,
+        title: "Inter-Hostel Sustainability Cup Live",
+        message: "Kalam Hostel is currently #2 on the campus leaderboard. Save energy to take #1!",
+        type: "LeaderboardUpdate",
+        relatedEntity: { entityType: "Building", entityId: kalamHostel._id },
+        isRead: false,
+      },
+    ]);
+    console.log("✅ Seeded user notifications.");
 
     console.log("=================================================");
     console.log("🎉 HACKATHON DEMO DATABASE POPULATION COMPLETE! 🎉");
