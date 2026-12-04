@@ -90,6 +90,9 @@ export default function LoginPage() {
     setEmail(demoEmail);
     setPassword('password123');
     setLoginRole(role);
+    if (role === 'Resident' && !selectedBuildingId && buildings.length > 0) {
+      setSelectedBuildingId(buildings[0]._id);
+    }
     setError('');
   };
 
@@ -348,6 +351,9 @@ export default function LoginPage() {
                 🏠 Resident
               </button>
             </div>
+            <p className="mt-2 text-[11px] text-slate-400 text-center font-mono">
+              Demo Password: <span className="text-slate-200">password123</span>
+            </p>
           </div>
 
           <div className="mt-6 text-center text-xs text-slate-400">
