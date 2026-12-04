@@ -1,8 +1,23 @@
 import axios from 'axios';
 
+const isLocalhost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+const PROD_BACKEND_URL = 'https://spark-watch-eta.vercel.app';
+const LOCAL_BACKEND_URL = 'http://localhost:5000';
+
+const stripTrailingSlash = (url) => (url ? url.replace(/\/+$/, '') : '');
+
+export const SOCKET_URL =
+  stripTrailingSlash(import.meta.env.VITE_SOCKET_URL) ||
+  (isLocalhost ? LOCAL_BACKEND_URL : PROD_BACKEND_URL);
+
+export const API_BASE_URL =
+  stripTrailingSlash(import.meta.env.VITE_API_URL) || `${SOCKET_URL}/api`;
+
 const api = axios.create({
-  // baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
-  baseURL: import.meta.env.VITE_API_URL || 'https://spark-watch-eta.vercel.app/api' || 'http://localhost:5000/api',
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },

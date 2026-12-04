@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { PageHeader, Card } from '../components/ui/Cards';
-import api from '../services/api';
+import api, { SOCKET_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { io } from 'socket.io-client';
 import { Zap, Droplets, Play, Square, AlertTriangle } from 'lucide-react';
@@ -30,8 +30,7 @@ export default function LiveMonitoringPage() {
   useEffect(() => {
     fetchSimStatus();
 
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
-    const socket = io(socketUrl, {
+    const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 5,
     });

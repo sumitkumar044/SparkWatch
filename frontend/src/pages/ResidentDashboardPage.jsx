@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { io } from 'socket.io-client';
 import { PageHeader, Card, StatCard } from '../components/ui/Cards';
-import api from '../services/api';
+import api, { SOCKET_URL } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import {
   Building2,
@@ -69,8 +69,7 @@ export default function ResidentDashboardPage() {
   useEffect(() => {
     if (!selectedBuildingId) return;
 
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
-    const socket = io(socketUrl, {
+    const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       reconnectionAttempts: 5,
     });
