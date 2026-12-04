@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { io } from 'socket.io-client';
 import { PageHeader, Card, StatCard } from '../components/ui/Cards';
-import api, { SOCKET_URL } from '../services/api';
+import api, { SOCKET_URL, IS_SERVERLESS_BACKEND } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import {
   Building2,
@@ -65,13 +65,23 @@ export default function ResidentDashboardPage() {
     fetchResidentData();
   }, [fetchResidentData]);
 
-  // Real-time Socket.IO subscription for the selected building
+  // Real-time Socket.IO subscription (with HTTP polling fallback on serverless)
   useEffect(() => {
-    if (!selectedBuildingId) return;
+    if (!selectedBuildingId) return undefined;
+
+    if (IS_SERVERLESS_BACKEND) {
+      setSocketConnected(true);
+      const poll = setInterval(() => {
+        fetchResidentData();
+        setLastLiveTickAt(new Date());
+      }, 6000);
+      return () => clearInterval(poll);
+    }
 
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 5,
+      reconnectionAttempts: 2,
+      timeout: 3000,
     });
 
     socket.on('connect', () => {

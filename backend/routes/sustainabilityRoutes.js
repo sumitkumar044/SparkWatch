@@ -52,6 +52,19 @@ router.post("/simulator/start", protect, authorize("Admin", "Facility Manager"),
   return sendResponse(res, 200, true, "Telemetry simulator started", status);
 });
 
+router.post("/simulator/tick", protect, authorize("Admin", "Facility Manager"), async (req, res, next) => {
+  try {
+    const ticks = await simulator.runTick();
+    return sendResponse(res, 200, true, "Telemetry tick generated", {
+      ...simulator.getStatus(),
+      isRunning: true,
+      ticks,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 router.post("/simulator/stop", protect, authorize("Admin", "Facility Manager"), (req, res) => {
   const status = simulator.stop();
   return sendResponse(res, 200, true, "Telemetry simulator stopped", status);

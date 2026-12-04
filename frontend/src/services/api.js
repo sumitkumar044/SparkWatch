@@ -13,6 +13,8 @@ export const SOCKET_URL =
   stripTrailingSlash(import.meta.env.VITE_SOCKET_URL) ||
   (isLocalhost ? LOCAL_BACKEND_URL : PROD_BACKEND_URL);
 
+export const IS_SERVERLESS_BACKEND = SOCKET_URL.includes('vercel.app');
+
 export const API_BASE_URL =
   stripTrailingSlash(import.meta.env.VITE_API_URL) || `${SOCKET_URL}/api`;
 

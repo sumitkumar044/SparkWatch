@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { PageHeader, Card } from '../components/ui/Cards';
-import api, { SOCKET_URL } from '../services/api';
+import api, { SOCKET_URL, IS_SERVERLESS_BACKEND } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { io } from 'socket.io-client';
 import { Zap, Droplets, Play, Square, AlertTriangle } from 'lucide-react';
@@ -8,6 +8,7 @@ import { Zap, Droplets, Play, Square, AlertTriangle } from 'lucide-react';
 export default function LiveMonitoringPage() {
   const { isAdmin, isFacilityManager } = useAuth();
   const [socketConnected, setSocketConnected] = useState(false);
+  const [httpSyncActive, setHttpSyncActive] = useState(IS_SERVERLESS_BACKEND);
   const [simulatorRunning, setSimulatorRunning] = useState(false);
   const [simLoading, setSimLoading] = useState(false);
   const [liveKwh, setLiveKwh] = useState(482.4);
@@ -15,28 +16,105 @@ export default function LiveMonitoringPage() {
   const [pulse, setPulse] = useState(true);
   const [recentTicks, setRecentTicks] = useState([]);
   const [activeAlerts, setActiveAlerts] = useState([]);
+  const tickInFlightRef = useRef(false);
 
-  const fetchSimStatus = async () => {
+  const applyIncomingTicks = useCallback((incomingTicks) => {
+    if (!Array.isArray(incomingTicks) || incomingTicks.length === 0) return;
+
+    setPulse((p) => !p);
+
+    for (const tick of incomingTicks) {
+      if (tick.meterType === 'Electricity') {
+        setLiveKwh((prev) => +(prev + (tick.consumptionDelta || 0) * 0.05).toFixed(1));
+      } else {
+        setLiveFlow((prev) => Math.max(40, Math.round(prev + ((tick.consumptionDelta || 0) > 100 ? 5 : -3))));
+      }
+      if (tick.alert) {
+        setActiveAlerts((prev) => {
+          const exists = prev.some((a) => a._id && tick.alert._id && a._id === tick.alert._id);
+          return exists ? prev : [tick.alert, ...prev.slice(0, 4)];
+        });
+      }
+    }
+
+    setRecentTicks((prev) => {
+      const merged = [...incomingTicks, ...prev];
+      const seen = new Set();
+      const unique = [];
+      for (const item of merged) {
+        const key = `${item.meterId}-${item.readingValue}-${item.timestamp}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          unique.push(item);
+        }
+      }
+      return unique.slice(0, 15);
+    });
+  }, []);
+
+  const fetchLatestReadingsFallback = useCallback(async () => {
+    try {
+      const res = await api.get('/readings', { params: { limit: 12 } });
+      if (res.data?.success && Array.isArray(res.data.data)) {
+        const mapped = res.data.data.map((r) => ({
+          meterId: r.meterId,
+          meterName: r.meter?.name || r.meterId,
+          meterType: r.meterType,
+          readingValue: r.readingValue,
+          previousReading: r.previousReading,
+          consumptionDelta: r.calculatedConsumption,
+          unit: r.unitOfMeasurement,
+          isSpike: r.isSpike,
+          timestamp: r.dateTime || r.createdAt,
+        }));
+        setRecentTicks(mapped.slice(0, 15));
+      }
+    } catch {
+      // Ignore transient polling errors
+    }
+  }, []);
+
+  const fetchSimStatus = useCallback(async () => {
     try {
       const res = await api.get('/simulator/status');
       if (res.data?.success) {
-        setSimulatorRunning(res.data.data.isRunning);
+        if (!IS_SERVERLESS_BACKEND) {
+          setSimulatorRunning(res.data.data.isRunning);
+        }
+        if (Array.isArray(res.data.data.recentTicks) && res.data.data.recentTicks.length > 0) {
+          applyIncomingTicks(res.data.data.recentTicks);
+        } else {
+          fetchLatestReadingsFallback();
+        }
       }
     } catch (err) {
       console.error('Error fetching sim status:', err);
     }
-  };
+  }, [applyIncomingTicks, fetchLatestReadingsFallback]);
 
   useEffect(() => {
     fetchSimStatus();
 
+    if (IS_SERVERLESS_BACKEND) {
+      setHttpSyncActive(true);
+      setSocketConnected(false);
+      return undefined;
+    }
+
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
-      reconnectionAttempts: 5,
+      reconnectionAttempts: 2,
+      timeout: 3000,
     });
 
     socket.on('connect', () => {
       setSocketConnected(true);
+      setHttpSyncActive(false);
+    });
+
+    socket.on('connect_error', () => {
+      setSocketConnected(false);
+      setHttpSyncActive(true);
     });
 
     socket.on('disconnect', () => {
@@ -48,25 +126,46 @@ export default function LiveMonitoringPage() {
     });
 
     socket.on('telemetry-tick', (tick) => {
-      setPulse((p) => !p);
-
-      if (tick.meterType === 'Electricity') {
-        setLiveKwh((prev) => +(prev + tick.consumptionDelta * 0.05).toFixed(1));
-      } else {
-        setLiveFlow((prev) => Math.round(prev + (tick.consumptionDelta > 100 ? 5 : -3)));
-      }
-
-      setRecentTicks((prev) => [tick, ...prev.slice(0, 14)]);
-
-      if (tick.alert) {
-        setActiveAlerts((prev) => [tick.alert, ...prev.slice(0, 4)]);
-      }
+      applyIncomingTicks([tick]);
     });
 
     return () => {
       socket.disconnect();
     };
-  }, []);
+  }, [fetchSimStatus, applyIncomingTicks]);
+
+  // Serverless / HTTP real-time simulator loop when Socket.IO is unavailable
+  useEffect(() => {
+    if (!simulatorRunning || socketConnected) return undefined;
+
+    const timer = setInterval(async () => {
+      if (tickInFlightRef.current) return;
+      tickInFlightRef.current = true;
+      try {
+        if (isAdmin || isFacilityManager) {
+          const res = await api.post('/simulator/tick');
+          if (res.data?.success && Array.isArray(res.data.data?.ticks)) {
+            applyIncomingTicks(res.data.data.ticks);
+          }
+        } else {
+          await fetchLatestReadingsFallback();
+        }
+      } catch (err) {
+        console.error('Simulator tick failed:', err);
+      } finally {
+        tickInFlightRef.current = false;
+      }
+    }, 3000);
+
+    return () => clearInterval(timer);
+  }, [simulatorRunning, socketConnected, isAdmin, isFacilityManager, applyIncomingTicks, fetchLatestReadingsFallback]);
+
+  // Resident passive live refresh in serverless mode
+  useEffect(() => {
+    if (socketConnected || isAdmin || isFacilityManager) return undefined;
+    const poll = setInterval(fetchLatestReadingsFallback, 5000);
+    return () => clearInterval(poll);
+  }, [socketConnected, isAdmin, isFacilityManager, fetchLatestReadingsFallback]);
 
   const handleStartSimulator = async () => {
     try {
@@ -74,6 +173,9 @@ export default function LiveMonitoringPage() {
       const res = await api.post('/simulator/start');
       if (res.data?.success) {
         setSimulatorRunning(true);
+        if (Array.isArray(res.data.data?.ticks)) {
+          applyIncomingTicks(res.data.data.ticks);
+        }
       }
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to start simulator');
@@ -85,16 +187,16 @@ export default function LiveMonitoringPage() {
   const handleStopSimulator = async () => {
     try {
       setSimLoading(true);
-      const res = await api.post('/simulator/stop');
-      if (res.data?.success) {
-        setSimulatorRunning(false);
-      }
+      setSimulatorRunning(false);
+      await api.post('/simulator/stop');
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to stop simulator');
     } finally {
       setSimLoading(false);
     }
   };
+
+  const isStreamReady = socketConnected || httpSyncActive;
 
   return (
     <div className="space-y-6">
@@ -103,15 +205,19 @@ export default function LiveMonitoringPage() {
         description="Real-time Socket.io telemetry terminal. Stream electricity & water sub-meter readings without physical hardware."
         actions={
           <div className="flex flex-wrap items-center gap-3">
-            {/* Live Socket indicator */}
+            {/* Live Socket / Stream indicator */}
             <div className="flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-semibold text-emerald-400">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
-                  socketConnected ? 'bg-emerald-400 shadow-xs shadow-emerald-400' : 'bg-rose-500'
+                  isStreamReady ? 'bg-emerald-400 shadow-xs shadow-emerald-400' : 'bg-rose-500'
                 } ${pulse ? 'scale-125' : 'scale-100'} transition-transform`}
               />
               <span className="font-mono text-[11px]">
-                {socketConnected ? 'Socket.io Connected' : 'Reconnecting...'}
+                {socketConnected
+                  ? 'Socket.io Connected'
+                  : httpSyncActive
+                  ? 'Live HTTP Sync'
+                  : 'Reconnecting...'}
               </span>
             </div>
 

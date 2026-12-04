@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { PageHeader, Card, StatusBadge, SkeletonGrid } from '../components/ui/Cards';
 import ModalPortal from '../components/ui/ModalPortal';
-import api, { SOCKET_URL } from '../services/api';
+import api, { SOCKET_URL, IS_SERVERLESS_BACKEND } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { io } from 'socket.io-client';
 import { Droplets, Plus, RefreshCw, Edit2, PowerOff, CheckCircle2 } from 'lucide-react';
@@ -53,7 +53,23 @@ export default function WaterMetersPage() {
   useEffect(() => {
     loadData();
 
-    const socket = io(SOCKET_URL, { transports: ['websocket', 'polling'] });
+    if (IS_SERVERLESS_BACKEND) {
+      const poll = setInterval(async () => {
+        try {
+          const mRes = await api.get('/meters?meterType=Water');
+          if (mRes.data?.success) setMeters(mRes.data.data);
+        } catch {
+          // Ignore background refresh error
+        }
+      }, 6000);
+      return () => clearInterval(poll);
+    }
+
+    const socket = io(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+      reconnectionAttempts: 2,
+      timeout: 3000,
+    });
 
     socket.on('telemetry-tick', (tick) => {
       if (tick.meterType !== 'Water') return;

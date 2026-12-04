@@ -19,7 +19,7 @@ const alertSchema = new mongoose.Schema(
     },
     category: {
       type: String,
-      enum: ["Electricity", "Water", "Meter Offline", "Saving Milestone", "Leakage", "Surge"],
+      enum: ["Electricity", "Water", "Meter Offline", "Saving Milestone", "Leakage", "Surge", "Excess Flow"],
       required: true,
     },
     meter: {

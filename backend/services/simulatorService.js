@@ -3,11 +3,12 @@ import Reading from "../models/Reading.js";
 import { checkThresholdAndAlert } from "./alertService.js";
 
 /**
- * ADVANCED FEATURE 5: LIVE METER READING SIMULATOR (Socket.IO Real-Time Engine)
+ * ADVANCED FEATURE 5: LIVE METER READING SIMULATOR (Socket.IO + Serverless Hybrid Engine)
  *
  * Simulates real-time electricity and water telemetry ticks without physical hardware.
  * Rotates evenly across ALL active meters (including newly registered meters),
- * ingests into MongoDB, checks smart anomaly rules, and broadcasts real-time socket events.
+ * ingests into MongoDB, checks smart anomaly rules, and broadcasts real-time socket events
+ * (plus returns ticks directly over HTTP for serverless environments like Vercel).
  */
 class MeterSimulatorService {
   constructor() {
@@ -17,6 +18,7 @@ class MeterSimulatorService {
     this.tickIntervalMs = 3000; // Emit tick every 3 seconds
     this.roundRobinCursor = 0;
     this.simulatedInSession = new Set();
+    this.recentTicks = [];
     this.stats = {
       ticksCount: 0,
       readingsGenerated: 0,
@@ -33,12 +35,18 @@ class MeterSimulatorService {
     return {
       isRunning: this.isRunning,
       tickIntervalMs: this.tickIntervalMs,
+      serverlessMode: Boolean(process.env.VERCEL),
       stats: this.stats,
+      recentTicks: this.recentTicks.slice(0, 15),
     };
   }
 
   async start() {
-    if (this.isRunning) return this.getStatus();
+    const isServerless = Boolean(process.env.VERCEL);
+
+    if (this.isRunning && !isServerless) {
+      return { ...this.getStatus(), ticks: [] };
+    }
 
     this.isRunning = true;
     this.roundRobinCursor = 0;
@@ -51,21 +59,24 @@ class MeterSimulatorService {
       this.io.emit("simulator-status", { isRunning: true });
     }
 
-    // Run first tick immediately (newest meters first) so user sees instant updates
-    this.runTick();
+    // Run first tick immediately so client gets instant telemetry
+    const ticks = await this.runTick();
 
-    this.intervalId = setInterval(async () => {
-      await this.runTick();
-    }, this.tickIntervalMs);
+    // Only keep background interval on persistent Node servers (not Vercel serverless)
+    if (!isServerless && !this.intervalId) {
+      this.intervalId = setInterval(async () => {
+        await this.runTick();
+      }, this.tickIntervalMs);
+    }
 
-    return this.getStatus();
+    return { ...this.getStatus(), ticks };
   }
 
   stop() {
-    if (!this.isRunning) return this.getStatus();
-
-    clearInterval(this.intervalId);
-    this.intervalId = null;
+    if (this.intervalId) {
+      clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
     this.isRunning = false;
     console.log("🛑 Spark Watch Live Telemetry Simulator Stopped.");
 
@@ -105,10 +116,10 @@ class MeterSimulatorService {
       unitOfMeasurement: meter.unitOfMeasurement,
       dateTime: new Date(),
       telemetry: {
-        simulated: true,
         voltage: isElectricity ? +(228 + Math.random() * 8).toFixed(1) : undefined,
         powerFactor: isElectricity ? +(0.92 + Math.random() * 0.06).toFixed(2) : undefined,
-        waterPressureBar: !isElectricity ? +(2.8 + Math.random() * 0.6).toFixed(1) : undefined,
+        pressure: !isElectricity ? +(2.8 + Math.random() * 0.6).toFixed(1) : undefined,
+        flowRate: !isElectricity ? +(110 + Math.random() * 40).toFixed(1) : undefined,
       },
       isSpike,
     });
@@ -132,24 +143,28 @@ class MeterSimulatorService {
       this.stats.alertsTriggered += 1;
     }
 
-    if (this.io) {
-      const payload = {
-        meterId: meter.meterId,
-        meterName: meter.name,
-        meterType: meter.meterType,
-        buildingId: meter.building,
-        readingValue: newReadingValue,
-        previousReading: prevValue,
-        consumptionDelta,
-        unit: meter.unitOfMeasurement,
-        isSpike,
-        timestamp: newReading.dateTime,
-        alert: generatedAlert || null,
-      };
+    const payload = {
+      meterId: meter.meterId,
+      meterName: meter.name,
+      meterType: meter.meterType,
+      buildingId: meter.building,
+      readingValue: newReadingValue,
+      previousReading: prevValue,
+      consumptionDelta,
+      unit: meter.unitOfMeasurement,
+      isSpike,
+      timestamp: newReading.dateTime,
+      alert: generatedAlert || null,
+    };
 
+    this.recentTicks = [payload, ...this.recentTicks.slice(0, 24)];
+
+    if (this.io) {
       this.io.emit("telemetry-tick", payload);
       this.io.to(`building-${meter.building}`).emit("building-telemetry", payload);
     }
+
+    return payload;
   }
 
   async runTick() {
@@ -158,7 +173,7 @@ class MeterSimulatorService {
 
       // Query ALL active meters, sorted newest first so newly created meters update immediately
       const meters = await Meter.find({ status: "Active" }).sort({ createdAt: -1 });
-      if (meters.length === 0) return;
+      if (meters.length === 0) return [];
 
       // Prioritize any newly added/unsimulated active meters first, then round-robin 3 meters per tick
       const unsimulated = meters.filter((m) => !this.simulatedInSession.has(m._id.toString()));
@@ -178,14 +193,18 @@ class MeterSimulatorService {
         offset += 1;
       }
 
+      const generatedTicks = [];
       for (const meter of selected) {
         this.simulatedInSession.add(meter._id.toString());
-        await this.simulateSingleMeter(meter);
+        const tick = await this.simulateSingleMeter(meter);
+        generatedTicks.push(tick);
       }
 
       this.roundRobinCursor = (this.roundRobinCursor + selected.length) % meters.length;
+      return generatedTicks;
     } catch (err) {
       console.error("Error in simulator runTick:", err.message);
+      return [];
     }
   }
 }
